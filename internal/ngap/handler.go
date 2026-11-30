@@ -875,13 +875,17 @@ func (s *Server) HandleUEContextModificationRequest(
 
 	message.SendUEContextModificationResponse(ranUe, nil)
 
-	spi, ok := n3iwfCtx.IkeSpiLoad(ranUeCtx.RanUeNgapId)
-	if !ok {
-		ngapLog.Errorf("Cannot get spi from ngapid : %+v", ranUeCtx.RanUeNgapId)
-		return
-	}
+	// The Security Key IE is optional (3GPP TS 38.413, clause 9.2.2.7).
+	// Update the IKE context only when a new security key is provided.
+	if securityKey != nil {
+		spi, ok := n3iwfCtx.IkeSpiLoad(ranUeCtx.RanUeNgapId)
+		if !ok {
+			ngapLog.Errorf("Cannot get spi from ngapid : %+v", ranUeCtx.RanUeNgapId)
+			return
+		}
 
-	s.SendIkeEvt(n3iwf_context.NewIKEContextUpdateEvt(spi, securityKey.Value.Bytes)) // Kn3iwf
+		s.SendIkeEvt(n3iwf_context.NewIKEContextUpdateEvt(spi, securityKey.Value.Bytes)) // Kn3iwf
+	}
 
 	metricStatusOk = true
 }
