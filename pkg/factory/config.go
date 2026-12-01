@@ -39,7 +39,7 @@ type N3IWFNFInfo struct {
 }
 
 type GlobalN3IWFID struct {
-	PLMNID  *PLMNID `yaml:"plmnID" valid:"required"`
+	PLMNID  *PLMNID `yaml:"plmnId" valid:"required"`
 	N3IWFID uint16  `yaml:"n3iwfID" valid:"range(0|65535),required"` // with length 2 bytes
 }
 
@@ -49,7 +49,7 @@ type SupportedTAItem struct {
 }
 
 type BroadcastPLMNItem struct {
-	PLMNID              *PLMNID            `yaml:"plmnID" valid:"required"`
+	PLMNID              *PLMNID            `yaml:"plmnId" valid:"required"`
 	TAISliceSupportList []SliceSupportItem `yaml:"taiSliceSupportList" valid:"required"`
 }
 
