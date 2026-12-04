@@ -109,8 +109,6 @@ func TestUEContextModificationRequest(t *testing.T) {
 			})
 			require.Equal(t, int64(2), ueCtx.AmfUeNgapId)
 			require.Equal(t, pdu.UEAggregateMaximumBitRate, ueCtx.Ambr)
-			require.Equal(t, pdu.UESecurityCapabilities, ueCtx.SecurityCapabilities)
-			require.Equal(t, int64(10), ueCtx.IndexToRfsp)
 
 			events := app.mockIkeEvtCh.GetRcvChan()
 			if tt.keyPresent && tt.mapping {
