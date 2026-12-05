@@ -162,9 +162,10 @@ func (s *Server) receiver(
 		return
 	}
 
-	close(errChan)
-
+	// Store the listener before closing errChan: Run() starts the next receiver as soon as errChan is closed.
 	s.Listener[localAddr.Port] = listener
+
+	close(errChan)
 
 	buf := make([]byte, factory.MAX_BUF_MSG_LEN)
 
