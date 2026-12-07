@@ -179,9 +179,10 @@ func (s *Server) listenAndServe(
 	n3iwfCtx := s.Context()
 	message.SendNGSetupRequest(conn, n3iwfCtx)
 
-	close(errChan)
-
+	// Append before closing errChan: Run() connects to the next AMF as soon as errChan is closed.
 	s.conn = append(s.conn, conn)
+
+	close(errChan)
 
 	buf := make([]byte, factory.MAX_BUF_MSG_LEN)
 	for {
