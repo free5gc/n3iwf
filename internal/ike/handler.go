@@ -1255,7 +1255,11 @@ func (s *Server) HandleUnmarshalEAP5GDataResponse(ikeEvt n3iwf_context.IkeEvt) {
 	nasPDU := unmarshalEAP5GDataResponseEvt.NasPDU
 
 	n3iwfCtx := s.Context()
-	ikeSecurityAssociation, _ := n3iwfCtx.IKESALoad(localSPI)
+	ikeSecurityAssociation, ok := n3iwfCtx.IKESALoad(localSPI)
+	if !ok {
+		ikeLog.Errorf("Cannot get IKE SA from SPI : %+v", localSPI)
+		return
+	}
 
 	// Create UE context
 	ikeUe := n3iwfCtx.NewN3iwfIkeUe(localSPI)
@@ -1284,7 +1288,11 @@ func (s *Server) HandleSendEAP5GFailureMsg(ikeEvt n3iwf_context.IkeEvt) {
 	localSPI := sendEAP5GFailureMsgEvt.LocalSPI
 
 	n3iwfCtx := s.Context()
-	ikeSecurityAssociation, _ := n3iwfCtx.IKESALoad(localSPI)
+	ikeSecurityAssociation, ok := n3iwfCtx.IKESALoad(localSPI)
+	if !ok {
+		ikeLog.Errorf("Cannot get IKE SA from SPI : %+v", localSPI)
+		return
+	}
 	ikeLog.Warnf("EAP Failure : %s", errMsg.Error())
 
 	var responseIKEPayload ike_message.IKEPayloadContainer
@@ -1321,7 +1329,11 @@ func (s *Server) HandleSendEAPSuccessMsg(ikeEvt n3iwf_context.IkeEvt) {
 	pduSessionListLen := sendEAPSuccessMsgEvt.PduSessionListLen
 
 	n3iwfCtx := s.Context()
-	ikeSecurityAssociation, _ := n3iwfCtx.IKESALoad(localSPI)
+	ikeSecurityAssociation, ok := n3iwfCtx.IKESALoad(localSPI)
+	if !ok {
+		ikeLog.Errorf("Cannot get IKE SA from SPI : %+v", localSPI)
+		return
+	}
 
 	if kn3iwf != nil {
 		ikeSecurityAssociation.IkeUE.Kn3iwf = kn3iwf
@@ -1376,7 +1388,11 @@ func (s *Server) HandleSendEAPNASMsg(ikeEvt n3iwf_context.IkeEvt) {
 	nasPDU := sendEAPNASMsgEvt.NasPDU
 
 	n3iwfCtx := s.Context()
-	ikeSecurityAssociation, _ := n3iwfCtx.IKESALoad(localSPI)
+	ikeSecurityAssociation, ok := n3iwfCtx.IKESALoad(localSPI)
+	if !ok {
+		ikeLog.Errorf("Cannot get IKE SA from SPI : %+v", localSPI)
+		return
+	}
 
 	var responseIKEPayload ike_message.IKEPayloadContainer
 	responseIKEPayload.Reset()
@@ -1426,7 +1442,11 @@ func (s *Server) HandleCreatePDUSession(ikeEvt n3iwf_context.IkeEvt) {
 	temporaryPDUSessionSetupData := createPDUSessionEvt.TempPDUSessionSetupData
 
 	n3iwfCtx := s.Context()
-	ikeSecurityAssociation, _ := n3iwfCtx.IKESALoad(localSPI)
+	ikeSecurityAssociation, ok := n3iwfCtx.IKESALoad(localSPI)
+	if !ok {
+		ikeLog.Errorf("Cannot get IKE SA from SPI : %+v", localSPI)
+		return
+	}
 
 	ikeSecurityAssociation.IkeUE.PduSessionListLen = pduSessionListLen
 
@@ -1510,7 +1530,11 @@ func (s *Server) HandleGetNGAPContextResponse(ikeEvt n3iwf_context.IkeEvt) {
 	ngapCxt := getNGAPContextRepEvt.NgapCxt
 
 	n3iwfCtx := s.Context()
-	ikeSecurityAssociation, _ := n3iwfCtx.IKESALoad(localSPI)
+	ikeSecurityAssociation, ok := n3iwfCtx.IKESALoad(localSPI)
+	if !ok {
+		ikeLog.Errorf("Cannot get IKE SA from SPI : %+v", localSPI)
+		return
+	}
 
 	var tempPDUSessionSetupData *n3iwf_context.PDUSessionSetupTemporaryData
 

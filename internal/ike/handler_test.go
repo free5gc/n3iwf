@@ -311,3 +311,129 @@ func TestHandleNATDetect(t *testing.T) {
 		})
 	}
 }
+
+// A UE INFORMATIONAL Delete removes the IKE SA in handleDeletePayload, while the
+// NGAP RanUe and its NGAP-id-to-SPI mapping stay until the AMF releases the UE
+// context. NGAP messages in that window, or an already queued GetNGAPContext
+// response, reach these handlers with a stale SPI.
+func TestStaleSPIEventHandlersDoNotPanic(t *testing.T) {
+	n3iwf, err := NewN3iwfTestApp(&factory.Config{})
+	require.NoError(t, err)
+
+	n3iwf.ikeServer, err = NewServer(n3iwf)
+	require.NoError(t, err)
+
+	n3iwfCtx := n3iwf.n3iwfCtx
+	staleSPI := func() uint64 {
+		ikeSA := n3iwfCtx.NewIKESecurityAssociation()
+		require.NotNil(t, ikeSA)
+		localSPI := ikeSA.LocalSPI
+		n3iwfCtx.DeleteIKESecurityAssociation(localSPI)
+		_, ok := n3iwfCtx.IKESALoad(localSPI)
+		require.False(t, ok)
+		return localSPI
+	}
+
+	tests := []struct {
+		name   string
+		newEvt func(localSPI uint64) n3iwf_context.IkeEvt
+		handle func(n3iwf_context.IkeEvt)
+	}{
+		{
+			name: "UnmarshalEAP5GDataResponse",
+			newEvt: func(localSPI uint64) n3iwf_context.IkeEvt {
+				return n3iwf_context.NewUnmarshalEAP5GDataResponseEvt(localSPI, 1, []byte{0x7e})
+			},
+			handle: n3iwf.ikeServer.HandleUnmarshalEAP5GDataResponse,
+		},
+		{
+			name: "SendEAP5GFailureMsg",
+			newEvt: func(localSPI uint64) n3iwf_context.IkeEvt {
+				return n3iwf_context.NewSendEAP5GFailureMsgEvt(localSPI, n3iwf_context.ErrAMFSelection)
+			},
+			handle: n3iwf.ikeServer.HandleSendEAP5GFailureMsg,
+		},
+		{
+			name: "SendEAPSuccessMsg",
+			newEvt: func(localSPI uint64) n3iwf_context.IkeEvt {
+				return n3iwf_context.NewSendEAPSuccessMsgEvt(localSPI, []byte{0x01}, 1)
+			},
+			handle: n3iwf.ikeServer.HandleSendEAPSuccessMsg,
+		},
+		{
+			name: "SendEAPNASMsg",
+			newEvt: func(localSPI uint64) n3iwf_context.IkeEvt {
+				return n3iwf_context.NewSendEAPNASMsgEvt(localSPI, []byte{0x7e})
+			},
+			handle: n3iwf.ikeServer.HandleSendEAPNASMsg,
+		},
+		{
+			name: "CreatePDUSession",
+			newEvt: func(localSPI uint64) n3iwf_context.IkeEvt {
+				return n3iwf_context.NewCreatePDUSessionEvt(
+					localSPI, 1, &n3iwf_context.PDUSessionSetupTemporaryData{})
+			},
+			handle: n3iwf.ikeServer.HandleCreatePDUSession,
+		},
+		{
+			name: "GetNGAPContextResponse",
+			newEvt: func(localSPI uint64) n3iwf_context.IkeEvt {
+				return n3iwf_context.NewGetNGAPContextRepEvt(
+					localSPI,
+					[]int64{n3iwf_context.CxtTempPDUSessionSetupData},
+					[]interface{}{&n3iwf_context.PDUSessionSetupTemporaryData{}},
+				)
+			},
+			handle: n3iwf.ikeServer.HandleGetNGAPContextResponse,
+		},
+	}
+
+	for i := range tests {
+		tt := tests[i]
+		t.Run(tt.name, func(t *testing.T) {
+			localSPI := staleSPI()
+			require.NotPanics(t, func() {
+				tt.handle(tt.newEvt(localSPI))
+			})
+
+			_, ok := n3iwfCtx.IKESALoad(localSPI)
+			require.False(t, ok)
+			_, ok = n3iwfCtx.IkeUePoolLoad(localSPI)
+			require.False(t, ok)
+		})
+	}
+}
+
+func TestGetNGAPContextResponsePresentSAFollowsEndSignalling(t *testing.T) {
+	cfg := NewTestCfg()
+	cfg.Configuration.LivenessCheck = &factory.TimerValue{Enable: false}
+
+	n3iwf, err := NewN3iwfTestApp(cfg)
+	require.NoError(t, err)
+
+	n3iwf.ikeServer, err = NewServer(n3iwf)
+	require.NoError(t, err)
+
+	n3iwfCtx := n3iwf.n3iwfCtx
+	ikeSA := n3iwfCtx.NewIKESecurityAssociation()
+	require.NotNil(t, ikeSA)
+	ikeUe := n3iwfCtx.NewN3iwfIkeUe(ikeSA.LocalSPI)
+	ikeSA.IkeUE = ikeUe
+	ikeUe.N3IWFIKESecurityAssociation = ikeSA
+	ikeSA.State = EndSignalling
+
+	evt := n3iwf_context.NewGetNGAPContextRepEvt(
+		ikeSA.LocalSPI,
+		[]int64{n3iwf_context.CxtTempPDUSessionSetupData},
+		[]interface{}{&n3iwf_context.PDUSessionSetupTemporaryData{}},
+	)
+
+	require.NotPanics(t, func() {
+		n3iwf.ikeServer.HandleGetNGAPContextResponse(evt)
+	})
+	// Missing NGAP id makes CreatePDUSessionChildSA return; EndSignalling still
+	// advances state and starts DPD (disabled above).
+	require.Equal(t, uint8(EndSignalling+1), ikeSA.State)
+	_, ok := n3iwfCtx.IKESALoad(ikeSA.LocalSPI)
+	require.True(t, ok)
+}
