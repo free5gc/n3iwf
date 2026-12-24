@@ -1041,6 +1041,11 @@ func (s *Server) HandleDownlinkNASTransport(
 	}
 	ranUeCtx := ranUe.GetSharedCtx()
 
+	if ranUeCtx.AMF != amf {
+		ngapLog.Warn("Downlink NAS from non-owning AMF")
+		return
+	}
+
 	if amfUeNgapID != nil {
 		if ranUeCtx.AmfUeNgapId == n3iwf_context.AmfUeNgapIdUnspecified {
 			ngapLog.Tracef("Create new logical UE-associated NG-connection")
