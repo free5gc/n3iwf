@@ -145,9 +145,18 @@ func TestHandleDownlinkNASTransportOwningAMF(t *testing.T) {
 		ownerNil      bool
 		localID       int64
 		messageID     int64
+		oldAMF        *ngapType.AMFName
 		wantForward   bool
 		wantLocalID   int64
 	}{
+		{
+			name:          "OwningAMFWithIncorrectOldAMF",
+			fromOwningAMF: true,
+			localID:       77,
+			messageID:     77,
+			oldAMF:        &ngapType.AMFName{Value: "amf-stale"},
+			wantLocalID:   77,
+		},
 		{
 			name:        "NonOwningAMFAdoptsUnassignedUE",
 			localID:     unspecified,
@@ -211,12 +220,121 @@ func TestHandleDownlinkNASTransportOwningAMF(t *testing.T) {
 			}
 
 			pdu := downlinkTestPDU(tt.messageID)
+			if tt.oldAMF != nil {
+				amfB.AMFName = &ngapType.AMFName{Value: "amf-owner"}
+				pdu.OldAMF = tt.oldAMF
+			}
 			fixture.server.HandleDownlinkNASTransport(sender, pdu)
 
 			if tt.wantForward {
 				fixture.requireForwarded(t, pdu)
 			} else {
 				fixture.requireUnchanged(t, tt.wantLocalID)
+			}
+		})
+	}
+}
+
+func TestHandleDownlinkNASTransportAMFRedirection(t *testing.T) {
+	type redirect struct {
+		source, target *n3iwf_context.N3IWFAMF
+		pdu            *ngapMessage.DownlinkNASTransport
+		ctx            *n3iwf_context.N3IWFContext
+		ue             *n3iwf_context.RanUeSharedCtx
+	}
+
+	tests := []struct {
+		name      string
+		localID   int64
+		mutate    func(r *redirect)
+		connected bool
+		accept    bool
+	}{
+		{name: "AssignedID", localID: 77, accept: true},
+		{name: "UnassignedID", localID: n3iwf_context.AmfUeNgapIdUnspecified, accept: true},
+		{name: "ConnectedOverTCP", localID: 77, connected: true, accept: true},
+		{name: "MissingOwner", localID: 77, mutate: func(r *redirect) { r.ue.AMF = nil }},
+		{name: "StaleOwner", localID: 77, mutate: func(r *redirect) {
+			r.ctx.DeleteN3iwfAmf("source")
+			r.ctx.NewN3iwfAmf("source", nil)
+		}},
+		{name: "TargetNameUnknown", localID: 77, mutate: func(r *redirect) { r.target.AMFName = nil }},
+		{name: "SameNames", localID: 77, mutate: func(r *redirect) { r.target.AMFName.Value = "amf-source" }},
+		{name: "ReleaseInProgress", localID: 77, mutate: func(r *redirect) {
+			r.ue.UeCtxRelState = n3iwf_context.UeCtxRelStateOngoing
+		}},
+		{name: "EmptyNASPDU", localID: 77, mutate: func(r *redirect) { r.pdu.NASPDU.Value = []byte{} }},
+		{name: "TargetSlotOccupied", localID: 77, mutate: func(r *redirect) {
+			r.target.N3iwfRanUeList[downlinkTestRanUeNgapID] = &n3iwf_context.N3IWFRanUe{}
+		}},
+		{name: "NoOldAMF", localID: 77, mutate: func(r *redirect) { r.pdu.OldAMF = nil }},
+		{name: "StaleOldAMF", localID: 77, mutate: func(r *redirect) { r.pdu.OldAMF.Value = "amf-stale" }},
+		{name: "EmptyNames", localID: 77, mutate: func(r *redirect) {
+			r.source.AMFName.Value = ""
+			r.pdu.OldAMF.Value = ""
+		}},
+		{name: "OwnerNameUnknown", localID: 77, mutate: func(r *redirect) { r.source.AMFName = nil }},
+		{name: "TargetNotInPool", localID: 77, mutate: func(r *redirect) {
+			// A stale sender: same address and name as the pool entry, different object.
+			r.target = &n3iwf_context.N3IWFAMF{SCTPAddr: r.target.SCTPAddr, AMFName: r.target.AMFName}
+		}},
+		{name: "MissingNASPDU", localID: 77, mutate: func(r *redirect) { r.pdu.NASPDU = nil }},
+		{name: "MissingAMFUENGAPID", localID: 77, mutate: func(r *redirect) { r.pdu.AMFUENGAPID = nil }},
+		{name: "MissingRANUENGAPID", localID: 77, mutate: func(r *redirect) { r.pdu.RANUENGAPID = nil }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := setupDownlinkTest(t, nil, tt.localID)
+			n3iwfCtx := fixture.app.n3iwfCtx
+
+			r := &redirect{
+				source: n3iwfCtx.NewN3iwfAmf("source", nil),
+				target: n3iwfCtx.NewN3iwfAmf("target", nil),
+				pdu:    downlinkTestPDU(91),
+				ctx:    n3iwfCtx,
+				ue:     fixture.ranUe.GetSharedCtx(),
+			}
+			r.source.AMFName = &ngapType.AMFName{Value: "amf-source"}
+			r.target.AMFName = &ngapType.AMFName{Value: "amf-target"}
+			fixture.ranUe.IsNASTCPConnEstablished = tt.connected
+			fixture.ranUe.IsNASTCPConnEstablishedComplete = tt.connected
+			r.pdu.OldAMF = &ngapType.AMFName{Value: "amf-source"}
+			require.True(t, fixture.ranUe.AttachAMF("source"))
+			source := r.source
+			if tt.mutate != nil {
+				tt.mutate(r)
+			}
+
+			ueCtx := fixture.ranUe.GetSharedCtx()
+			wantOwner := ueCtx.AMF
+			wantTargetSlot := r.target.N3iwfRanUeList[downlinkTestRanUeNgapID]
+
+			fixture.server.HandleDownlinkNASTransport(r.target, r.pdu)
+
+			if tt.accept {
+				if tt.connected {
+					require.Equal(t, 1, fixture.conn.writes)
+					require.Equal(t, int64(91), ueCtx.AmfUeNgapId)
+				} else {
+					fixture.requireForwarded(t, r.pdu)
+				}
+				require.Same(t, r.target, ueCtx.AMF)
+				require.NotContains(t, source.N3iwfRanUeList, downlinkTestRanUeNgapID)
+				require.Contains(t, r.target.N3iwfRanUeList, downlinkTestRanUeNgapID)
+
+				// The source AMF no longer owns the UE, even if it knows the new ID.
+				writes := fixture.conn.writes
+				fixture.server.HandleDownlinkNASTransport(source, downlinkTestPDU(91))
+				require.Equal(t, writes, fixture.conn.writes)
+				require.Same(t, r.target, ueCtx.AMF)
+				require.Equal(t, int64(91), ueCtx.AmfUeNgapId)
+				require.Empty(t, fixture.app.mockIkeEvtCh.GetRcvChan())
+			} else {
+				fixture.requireUnchanged(t, tt.localID)
+				require.True(t, ueCtx.AMF == wantOwner)
+				require.Contains(t, source.N3iwfRanUeList, downlinkTestRanUeNgapID)
+				require.True(t, r.target.N3iwfRanUeList[downlinkTestRanUeNgapID] == wantTargetSlot)
 			}
 		})
 	}

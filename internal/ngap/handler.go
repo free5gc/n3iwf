@@ -1008,7 +1008,6 @@ func (s *Server) HandleDownlinkNASTransport(
 	ueAggregateMaximumBitRate := pdu.UEAggregateMaximumBitRate
 	allowedNSSAI := pdu.AllowedNSSAI
 	var iesCriticalityDiagnostics ngapType.CriticalityDiagnosticsIEList
-	var ranUe n3iwf_context.RanUe
 
 	n3iwfCtx := s.Context()
 
@@ -1027,35 +1026,49 @@ func (s *Server) HandleDownlinkNASTransport(
 		}
 	}
 
-	// if len(iesCriticalityDiagnostics.List) > 0 {
-	// TODO: Send Error Indication
-	// }
-
-	if ranUeNgapID != nil {
-		var ok bool
-		ranUe, ok = n3iwfCtx.RanUePoolLoad(ranUeNgapID.Value)
-		if !ok {
-			ngapLog.Warnf("No UE Context[RanUeNgapID:%d]\n", ranUeNgapID.Value)
-			return
-		}
-	}
-	ranUeCtx := ranUe.GetSharedCtx()
-
-	if ranUeCtx.AMF != amf {
-		ngapLog.Warn("Downlink NAS from non-owning AMF")
+	if len(iesCriticalityDiagnostics.List) > 0 {
+		// TODO: Send Error Indication
+		ngapLog.Warn("Downlink NAS Transport is missing mandatory IEs")
 		return
 	}
 
-	if amfUeNgapID != nil {
-		if ranUeCtx.AmfUeNgapId == n3iwf_context.AmfUeNgapIdUnspecified {
-			ngapLog.Tracef("Create new logical UE-associated NG-connection")
-			ranUeCtx.AmfUeNgapId = amfUeNgapID.Value
-		} else {
-			if ranUeCtx.AmfUeNgapId != amfUeNgapID.Value {
-				ngapLog.Warn("AMFUENGAPID unmatched")
-				return
-			}
+	ranUe, ok := n3iwfCtx.RanUePoolLoad(ranUeNgapID.Value)
+	if !ok {
+		ngapLog.Warnf("No UE Context[RanUeNgapID:%d]\n", ranUeNgapID.Value)
+		return
+	}
+	ranUeCtx := ranUe.GetSharedCtx()
+
+	if owner := ranUeCtx.AMF; owner != amf {
+		// AMF re-allocation (TS 38.413 8.6.2.2): the target AMF names the owning AMF in OldAMF.
+		if owner == nil || owner.AMFName == nil || owner.AMFName.Value == "" ||
+			amf.AMFName == nil || amf.AMFName.Value == "" || amf.AMFName.Value == owner.AMFName.Value ||
+			oldAMF == nil || oldAMF.Value != owner.AMFName.Value {
+			ngapLog.Warn("Downlink NAS from non-owning AMF")
+			return
 		}
+		pooledOwner, _ := n3iwfCtx.AMFPoolLoad(owner.SCTPAddr)
+		pooledTarget, _ := n3iwfCtx.AMFPoolLoad(amf.SCTPAddr)
+		occupant, occupied := amf.N3iwfRanUeList[ranUeNgapID.Value]
+		if pooledOwner != owner || pooledTarget != amf || (occupied && occupant != ranUe) ||
+			ranUeCtx.UeCtxRelState == n3iwf_context.UeCtxRelStateOngoing || len(nasPDU.Value) == 0 {
+			ngapLog.Warn("Reject AMF re-allocation")
+			return
+		}
+		delete(owner.N3iwfRanUeList, ranUeNgapID.Value)
+		amf.N3iwfRanUeList[ranUeNgapID.Value] = ranUe
+		ranUeCtx.AMF = amf
+		// The target AMF allocates its own AMF UE NGAP ID.
+		ranUeCtx.AmfUeNgapId = amfUeNgapID.Value
+	} else if oldAMF != nil && (owner.AMFName == nil || oldAMF.Value != owner.AMFName.Value) {
+		ngapLog.Warn("Old AMF does not match the owning AMF")
+		return
+	} else if ranUeCtx.AmfUeNgapId == n3iwf_context.AmfUeNgapIdUnspecified {
+		ngapLog.Tracef("Create new logical UE-associated NG-connection")
+		ranUeCtx.AmfUeNgapId = amfUeNgapID.Value
+	} else if ranUeCtx.AmfUeNgapId != amfUeNgapID.Value {
+		ngapLog.Warn("AMFUENGAPID unmatched")
+		return
 	}
 
 	if oldAMF != nil {
