@@ -12,7 +12,6 @@ import (
 
 	n3iwf_context "github.com/free5gc/n3iwf/internal/context"
 	"github.com/free5gc/n3iwf/internal/logger"
-	"github.com/free5gc/n3iwf/internal/ngap/message"
 	"github.com/free5gc/n3iwf/pkg/factory"
 )
 
@@ -111,7 +110,7 @@ func (s *Server) listenAndServe(wg *sync.WaitGroup) {
 		s.SendNgapEvt(n3iwf_context.NewNASTCPConnEstablishedCompleteEvt(n3iwfUe.RanUeNgapId))
 
 		wg.Add(1)
-		go serveConn(n3iwfUe, connection, wg)
+		go s.serveConn(n3iwfUe, connection, wg)
 	}
 }
 
@@ -137,10 +136,8 @@ func (s *Server) Stop() {
 	)
 }
 
-// serveConn handle accepted TCP connection. It reads NAS packets
-// from the connection and call forward() to forward NAS messages
-// to AMF
-func serveConn(ranUe *n3iwf_context.N3IWFRanUe, connection net.Conn, wg *sync.WaitGroup) {
+// serveConn queues uplink NAS on the NGAP event loop that handles AMF redirection.
+func (s *Server) serveConn(ranUe *n3iwf_context.N3IWFRanUe, connection net.Conn, wg *sync.WaitGroup) {
 	nwucpLog := logger.NWuCPLog
 	defer func() {
 		if p := recover(); p != nil {
@@ -156,47 +153,20 @@ func serveConn(ranUe *n3iwf_context.N3IWFRanUe, connection net.Conn, wg *sync.Wa
 	}()
 
 	connReader := bufio.NewReader(connection)
-	buf := make([]byte, factory.MAX_BUF_MSG_LEN)
+	var header [2]byte
 	for {
-		// Read the length of NAS message
-		n, err := io.ReadFull(connReader, buf[:2])
-		if err != nil {
+		if _, err := io.ReadFull(connReader, header[:]); err != nil {
 			nwucpLog.Errorf("Read the length of NAS message failed: %+v", err)
 			ranUe.TCPConnection = nil
 			return
 		}
-		nasLen := binary.BigEndian.Uint16(buf[:n])
-		if uint64(nasLen) > uint64(cap(buf)) {
-			buf = make([]byte, 0, nasLen)
-		}
-
-		// Read the NAS message
-		n, err = io.ReadFull(connReader, buf[:nasLen])
-		if err != nil {
+		nas := make([]byte, binary.BigEndian.Uint16(header[:]))
+		if _, err := io.ReadFull(connReader, nas); err != nil {
 			nwucpLog.Errorf("Read the NAS message failed: %+v", err)
 			ranUe.TCPConnection = nil
 			return
 		}
-		fwdNas := make([]byte, n)
-		copy(fwdNas, buf[:n])
-
-		wg.Add(1)
-		go forward(ranUe, fwdNas, wg)
+		nwucpLog.Trace("Forward NWu -> N2")
+		s.SendNgapEvt(n3iwf_context.NewSendUplinkNASTransportEvt(ranUe.RanUeNgapId, nas))
 	}
-}
-
-// forward forwards NAS messages sent from UE to the
-// associated AMF
-func forward(ranUe *n3iwf_context.N3IWFRanUe, packet []byte, wg *sync.WaitGroup) {
-	nwucpLog := logger.NWuCPLog
-	defer func() {
-		if p := recover(); p != nil {
-			// Print stack for panic to log. Fatalf() will let program exit.
-			nwucpLog.Fatalf("panic: %v\n%s", p, string(debug.Stack()))
-		}
-		wg.Done()
-	}()
-
-	nwucpLog.Trace("Forward NWu -> N2")
-	message.SendUplinkNASTransport(ranUe, packet)
 }
