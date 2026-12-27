@@ -441,9 +441,6 @@ func (s *Server) HandleInitialContextSetupRequest(
 		return
 	}
 
-	ranUeCtx.AmfUeNgapId = amfUeNgapID.Value
-	ranUeCtx.RanUeNgapId = ranUeNgapID.Value
-
 	if pduSessionResourceSetupListCxtReq != nil {
 		if ueAggregateMaximumBitRate != nil {
 			ranUeCtx.Ambr = ueAggregateMaximumBitRate
